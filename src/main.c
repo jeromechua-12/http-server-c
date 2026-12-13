@@ -5,11 +5,12 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <arpa/inet.h>
+#include "handle_req.h"
 
 typedef struct sockaddr SA;
 
 int main(int argc, char *argv[]) {
-    int connfd, listenfd;
+    int connfd, listenfd, rc;
     struct sockaddr_storage clientaddr;
     socklen_t clientaddr_len;
     char s[INET6_ADDRSTRLEN];  /* client addr string */
@@ -31,9 +32,13 @@ int main(int argc, char *argv[]) {
         }
 
         inet_ntop(clientaddr.ss_family, get_in_addr((SA *)&clientaddr), s, sizeof(s));
-
         fprintf(stdout, "Accepted connection from %s\n", s);
-        close(connfd);
-        exit(EXIT_SUCCESS);
+
+        rc = handle_client(connfd);
+        if (rc == -1) {
+            exit(EXIT_FAILURE);
+        } else {
+            exit(EXIT_SUCCESS);
+        }
     }
 }
