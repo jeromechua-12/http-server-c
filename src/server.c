@@ -26,7 +26,7 @@ int open_listenfd(char *port) {
     hints.ai_family = AF_UNSPEC; /* IPv4 or IPv6 */
     hints.ai_socktype = SOCK_STREAM; /* reliable connection */
     hints.ai_flags = AI_PASSIVE | AI_ADDRCONFIG;
-    hints.ai_flags = AI_NUMERICSERV;  /* numeric port arg */
+    hints.ai_flags |= AI_NUMERICSERV;  /* numeric port arg */
 
     if ((rc = getaddrinfo(NULL, port, &hints, &result)) != 0) {
         fprintf(stderr, "getaddrinfo: %s\n", gai_strerror(rc));
@@ -34,7 +34,7 @@ int open_listenfd(char *port) {
     }
 
     /* try list of address to bind */
-    for (rp = result; rp; rp = result->ai_next) {
+    for (rp = result; rp; rp = rp->ai_next) {
         listenfd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
         if (listenfd == -1)
             continue;
