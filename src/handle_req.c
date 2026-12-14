@@ -5,19 +5,23 @@
 #include <strings.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include "util.h"
 
 #define BUF_SIZE 4096
 #define CRLF "\r\n"
+#define INDEX_FILEPATH "index.html"
 
 /* simple HTTP request struct */
 typedef struct http_req {
     char *method;
     char *uri;
-    char *version;
+    char *protocol;
 } http_req;
 
 /* handler function pointer */
-typedef int (*handler_fn)(const struct http_req *req);
+typedef void (*handler_fn)(int clientsock);
 
 /* route struct */
 typedef struct route {
@@ -31,7 +35,8 @@ int parse_start_line(char *start_line, http_req *req);
 int read_http_headers(char *header_start); 
 int parse_http_request(char *msg, http_req *req);
 handler_fn find_route(const http_req *req);
-int handle_index(const http_req *req);
+void handle_index(int clientsock);
+int write_error(int clientsock, uint status_code, const char *reason, const char *msg);
 
 /* fixed routers in server for simplicity */
 const struct route routes[] = {
@@ -40,41 +45,46 @@ const struct route routes[] = {
 #define NUM_ROUTES sizeof(routes) / sizeof(routes[0])
 
 
-int handle_client(int clientsock) {
+void handle_client(int clientsock) {
     char buf[BUF_SIZE];
     ssize_t bytes_recv = 0;
     http_req req = {0};
 
     /* receive msg up to buffer size */
     bytes_recv = recv(clientsock, buf + bytes_recv, sizeof(buf), 0);
+    if (bytes_recv == 0) { /* client close connectin */
+        close(clientsock); 
+    }
     if (bytes_recv == -1) {
-        return -1;
+        close(clientsock);
     }
 
     if (parse_http_request(buf, &req) == -1) {
-        return -1;
+        /* bad request */
+        write_error(clientsock, 400, "Bad Request", "URI not found.");
+        free(req.method);
+        free(req.uri);
+        free(req.protocol);
+        return;
     }
 
     /* find route */
     handler_fn fn = find_route(&req);
     if (!fn) {
-        fprintf(stderr, "Method/path not found\n");
+        /* bad request */
+        write_error(clientsock, 400, "Bad Request", "Method/path not found.");
         free(req.method);
         free(req.uri);
-        free(req.version);
-        return -1;
+        free(req.protocol);
+        return;
     }
 
-    fn(&req);
+    fn(clientsock);
 
     /* cleanup */
     free(req.method);
     free(req.uri);
-    free(req.version);
-
-    /* close client socket */
-    close(clientsock);
-    return 0;
+    free(req.protocol);
 }
 
 /* parse start line to get method, uri and version */
@@ -104,11 +114,11 @@ int parse_start_line(char *start_line, http_req *req) {
     memcpy(req->uri, path, strlen(path) + 1);
 
     /* version */
-    req->version = malloc(strlen(version) + 1);
-    if (req->version == NULL) {
+    req->protocol = malloc(strlen(version) + 1);
+    if (req->protocol == NULL) {
         return -1;
     }
-    memcpy(req->version, version, strlen(version) + 1);
+    memcpy(req->protocol, version, strlen(version) + 1);
 
     return 0;
 } 
@@ -132,9 +142,11 @@ int read_http_headers(char *header_start) {
         /* go to next header if present */
         header_start = line_end + 2;
     }
+    printf("\n");
     return 0;
 }
 
+/* return the handler function of the current request if method and uri match */
 handler_fn find_route(const http_req *req) {
     for (size_t i = 0; i < NUM_ROUTES; i++) {
         if (strcmp(routes[i].method, req->method) != 0) {
@@ -175,7 +187,7 @@ int parse_http_request(char *msg, http_req *req) {
     }
     printf("method: %s\n", req->method);
     printf("uri: %s\n", req->uri);
-    printf("version: %s\n", req->version);
+    printf("version: %s\n", req->protocol);
 
     /* read headers */
     header_start = start_line_end + 2;  /* move past '\r\n' */
@@ -188,16 +200,101 @@ int parse_http_request(char *msg, http_req *req) {
         goto free_req;
     }
     return 0;
-
+return -1;
 free_req:
     free(req->method);
     free(req->uri);
-    free(req->version);
+    free(req->protocol);
     return -1;
 }
 
-int handle_index(const http_req *req) {
-    printf("handle_index found! To be implemented\n");
-    return 0;
+/* server static index.html file */
+void handle_index(int clientsock) {
+    int fd;
+    struct stat statbuf;
+    char header[512], body[BUF_SIZE], *filename = INDEX_FILEPATH;
+    long filesize;
+
+    /* get file info */
+    if (stat(filename, &statbuf) == -1) {
+        /* server error */
+    }
+
+    /* check permission */
+    if (!(statbuf.st_mode & S_IRUSR)) {
+        /* no permission error */
+    } 
+
+    /* get filesize */
+    filesize = (long)statbuf.st_size;
+
+    /* send response header */
+    snprintf(header, sizeof(header),
+             "HTTP/1.1 200 OK\r\n"
+             "Content-Type: text/html\r\n"
+             "Content-Length: %ld\r\n"
+             "Connection: keep-alive\r\n"
+             "\r\n",
+             filesize
+    );
+
+    if (write_all(clientsock, header, strlen(header)) == -1) {
+        /* server error */
+    }
+
+    /* write file to body */
+    fd = open(filename, O_RDONLY);
+    while (1) {
+        ssize_t nread = read(fd, body, sizeof(body));
+        if (nread == -1) {
+            /* server error */
+            write_error(clientsock, 500, "Internal Server Error", "");
+        } else if (nread == 0) {
+            break;
+        }
+        if (write_all(clientsock, body, nread) == -1) {
+            /* server error */
+            write_error(clientsock, 500, "Internal Server Error", "");
+        }
+    }
 }
 
+int write_error(int clientsock, unsigned int status_code, const char *reason, const char *msg) {
+    char header[BUF_SIZE], body[BUF_SIZE];
+    int body_len = 0;
+
+    /* build body */
+    body_len = snprintf(body, sizeof(body),
+        "<!DOCTYPE html>\n"
+        "<html lang=\"en\">\n"
+        "<head>\n"
+        "  <meta charset=\"UTF-8\">\n"
+        "  <title>%u %s</title>\n"
+        "</head>\n"
+        "<body>\n"
+        "  <h1>%u %s</h1>\n"
+        "  <p>%s</p>\n"
+        "</body>\n"
+        "</html>\n",
+        status_code, reason, status_code, reason, msg);
+    if (body_len < 0 || (size_t)body_len >= sizeof(body)) {
+        return -1;
+    }
+
+    int header_len = snprintf(header, sizeof(header),
+        "HTTP/1.1 %u %s\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n"
+        "Content-Length: %u\r\n"
+        "Connection: close\r\n"
+        "\r\n",
+        status_code, reason, body_len);
+    if (header_len < 0 || (size_t)header_len >= sizeof(header))
+        return -1;
+
+    if (write_all(clientsock, header, header_len) == -1)
+        return -1;
+    if (body_len > 0 && write_all(clientsock, body, body_len) == -1)
+        return -1;
+
+    return 0;
+}

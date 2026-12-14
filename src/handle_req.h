@@ -3,6 +3,6 @@
 
 typedef struct http_req http_req;
 
-int handle_client(int clientsock);
+void handle_client(int clientsock);
 
 #endif
