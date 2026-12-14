@@ -16,6 +16,67 @@ typedef struct http_req {
     char *version;
 } http_req;
 
+/* handler function pointer */
+typedef int (*handler_fn)(const struct http_req *req);
+
+/* route struct */
+typedef struct route {
+    const char *method;
+    const char *uri;
+    handler_fn handler;
+} route;
+
+/* function prototypes */
+int parse_start_line(char *start_line, http_req *req);
+int read_http_headers(char *header_start); 
+int parse_http_request(char *msg, http_req *req);
+handler_fn find_route(const http_req *req);
+int handle_index(const http_req *req);
+
+/* fixed routers in server for simplicity */
+const struct route routes[] = {
+    { "GET", "/", handle_index }
+};
+#define NUM_ROUTES sizeof(routes) / sizeof(routes[0])
+
+
+int handle_client(int clientsock) {
+    char buf[BUF_SIZE];
+    ssize_t bytes_recv = 0;
+    http_req req = {0};
+
+    /* receive msg up to buffer size */
+    bytes_recv = recv(clientsock, buf + bytes_recv, sizeof(buf), 0);
+    if (bytes_recv == -1) {
+        return -1;
+    }
+
+    if (parse_http_request(buf, &req) == -1) {
+        return -1;
+    }
+
+    /* find route */
+    handler_fn fn = find_route(&req);
+    if (!fn) {
+        fprintf(stderr, "Method/path not found\n");
+        free(req.method);
+        free(req.uri);
+        free(req.version);
+        return -1;
+    }
+
+    fn(&req);
+
+    /* cleanup */
+    free(req.method);
+    free(req.uri);
+    free(req.version);
+
+    /* close client socket */
+    close(clientsock);
+    return 0;
+}
+
 /* parse start line to get method, uri and version */
 int parse_start_line(char *start_line, http_req *req) {
     char *saveptr;
@@ -53,25 +114,37 @@ int parse_start_line(char *start_line, http_req *req) {
 } 
 
 /* read headers and do nothing with it */
-int read_http_headers(char *headers) {
-    while (headers) {
+int read_http_headers(char *header_start) {
+    while (header_start) {
         /* end of header? */
-        if (strncmp(headers, CRLF, 2) == 0) {
+        if (strncmp(header_start, CRLF, 2) == 0) {
             break;
         }
 
-        char *line_end = strstr(headers, CRLF);
+        char *line_end = strstr(header_start, CRLF);
         if (!line_end) {
             return -1;  /* incomplete header */
         }
 
-        headers[line_end - headers] = '\0';
-        printf("%s\n", headers);
+        header_start[line_end - header_start] = '\0';
+        printf("%s\n", header_start);
 
         /* go to next header if present */
-        headers = line_end + 2;
+        header_start = line_end + 2;
     }
     return 0;
+}
+
+handler_fn find_route(const http_req *req) {
+    for (size_t i = 0; i < NUM_ROUTES; i++) {
+        if (strcmp(routes[i].method, req->method) != 0) {
+            continue;
+        }
+        if (strcmp(routes[i].uri, req->uri) == 0) {
+            return routes[i].handler;
+        }
+    }
+    return NULL;
 }
 
 int parse_http_request(char *msg, http_req *req) {
@@ -123,27 +196,8 @@ free_req:
     return -1;
 }
 
-int handle_client(int clientsock) {
-    char buf[BUF_SIZE];
-    ssize_t bytes_recv = 0;
-    http_req req = {0};
-
-    /* receive msg up to buffer size */
-    bytes_recv = recv(clientsock, buf + bytes_recv, sizeof(buf), 0);
-    if (bytes_recv == -1) {
-        return -1;
-    }
-
-    if (parse_http_request(buf, &req) == -1) {
-        return -1;
-    }
-
-    /* cleanup */
-    free(req.method);
-    free(req.uri);
-    free(req.version);
-
-    /* close client socket */
-    close(clientsock);
+int handle_index(const http_req *req) {
+    printf("handle_index found! To be implemented\n");
     return 0;
 }
+
