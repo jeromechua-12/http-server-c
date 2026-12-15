@@ -62,9 +62,7 @@ void handle_client(int clientsock) {
     if (parse_http_request(buf, &req) == -1) {
         /* bad request */
         write_error(clientsock, 400, "Bad Request", "URI not found.");
-        free(req.method);
-        free(req.uri);
-        free(req.protocol);
+        goto cleanup;
         return;
     }
 
@@ -73,15 +71,12 @@ void handle_client(int clientsock) {
     if (!fn) {
         /* bad request */
         write_error(clientsock, 400, "Bad Request", "Method/path not found.");
-        free(req.method);
-        free(req.uri);
-        free(req.protocol);
-        return;
+        goto cleanup;
     }
 
     fn(clientsock);
 
-    /* cleanup */
+cleanup:
     free(req.method);
     free(req.uri);
     free(req.protocol);
@@ -169,22 +164,25 @@ int parse_http_request(char *msg, http_req *req) {
     /* get start line */
     start_line_end = strstr(msg, CRLF);
     if (!start_line_end) {
-        goto free_req;
+        return -1;
     }
 
     start_line_len = start_line_end - msg;
     start_line = malloc(start_line_len + 1);
     if (!start_line) {
-        goto free_req;
+        return -1;
     }
 
     memcpy(start_line, msg, start_line_len);
     start_line[start_line_len] = '\0';
 
     /* parse start line */
-    if (parse_start_line(start_line, req) == -1) {
-        goto free_req;
+    int rc = parse_start_line(start_line, req);
+    free(start_line);
+    if (rc == -1) {
+        return -1;
     }
+
     printf("method: %s\n", req->method);
     printf("uri: %s\n", req->uri);
     printf("version: %s\n", req->protocol);
@@ -193,19 +191,14 @@ int parse_http_request(char *msg, http_req *req) {
     header_start = start_line_end + 2;  /* move past '\r\n' */
     header_end = strstr(header_start, "\r\n\r\n");
     if (!header_end) {
-        goto free_req; /* end of header not found */
+        return -1; /* end of header not found */
     }
 
     if (read_http_headers(header_start) == -1) {
-        goto free_req;
+        return -1;
     }
     return 0;
-return -1;
-free_req:
-    free(req->method);
-    free(req->uri);
-    free(req->protocol);
-    return -1;
+
 }
 
 /* server static index.html file */
@@ -218,11 +211,13 @@ void handle_index(int clientsock) {
     /* get file info */
     if (stat(filename, &statbuf) == -1) {
         /* server error */
+        write_error(clientsock, 500, "Internal Server Error", "");
     }
 
     /* check permission */
     if (!(statbuf.st_mode & S_IRUSR)) {
         /* no permission error */
+        write_error(clientsock, 503, "Forbidden", "");
     } 
 
     /* get filesize */
@@ -249,12 +244,14 @@ void handle_index(int clientsock) {
         if (nread == -1) {
             /* server error */
             write_error(clientsock, 500, "Internal Server Error", "");
+            break;
         } else if (nread == 0) {
             break;
         }
         if (write_all(clientsock, body, nread) == -1) {
             /* server error */
             write_error(clientsock, 500, "Internal Server Error", "");
+            break;
         }
     }
 }
