@@ -35,5 +35,6 @@ int main(int argc, char *argv[]) {
         fprintf(stdout, "Accepted connection from %s\n", s);
 
         handle_client(connfd);
+        close(connfd);
     }
 }

@@ -52,11 +52,11 @@ void handle_client(int clientsock) {
 
     /* receive msg up to buffer size */
     bytes_recv = recv(clientsock, buf + bytes_recv, sizeof(buf), 0);
-    if (bytes_recv == 0) { /* client close connectin */
-        close(clientsock); 
+    if (bytes_recv == 0) { /* client close connection*/
+        return;
     }
     if (bytes_recv == -1) {
-        close(clientsock);
+        return;
     }
 
     if (parse_http_request(buf, &req) == -1) {
@@ -233,7 +233,7 @@ void handle_index(int clientsock) {
              "HTTP/1.1 200 OK\r\n"
              "Content-Type: text/html\r\n"
              "Content-Length: %ld\r\n"
-             "Connection: keep-alive\r\n"
+             "Connection: close\r\n"
              "\r\n",
              filesize
     );
