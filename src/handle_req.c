@@ -204,9 +204,17 @@ int parse_http_request(char *msg, http_req *req) {
 /* server static index.html file */
 void handle_index(int clientsock) {
     int fd;
-    struct stat statbuf;
-    char header[512], body[BUF_SIZE], *filename = INDEX_FILEPATH;
     long filesize;
+    char header[512], body[BUF_SIZE];
+    char *filename = INDEX_FILEPATH;
+    struct stat statbuf;
+    ssize_t nread;
+
+    /* open file */
+    fd = open(filename, O_RDONLY);
+    if (fd == -1) {
+        write_error(clientsock, 404, "Not Found", "index.html not found.");
+    }
 
     /* get file info */
     if (stat(filename, &statbuf) == -1) {
@@ -220,40 +228,32 @@ void handle_index(int clientsock) {
         write_error(clientsock, 503, "Forbidden", "");
     } 
 
-    /* get filesize */
+    /* filesize */
     filesize = (long)statbuf.st_size;
 
     /* send response header */
-    snprintf(header, sizeof(header),
-             "HTTP/1.1 200 OK\r\n"
-             "Content-Type: text/html\r\n"
-             "Content-Length: %ld\r\n"
-             "Connection: close\r\n"
-             "\r\n",
-             filesize
+    int header_len = snprintf(header, sizeof(header),
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/html\r\n"
+        "Content-Length: %ld\r\n"
+        "Connection: close\r\n"
+        "\r\n",
+        filesize
     );
 
-    if (write_all(clientsock, header, strlen(header)) == -1) {
-        /* server error */
+    if (write_all(clientsock, header, header_len) == -1) {
+        goto out;
     }
 
-    /* write file to body */
-    fd = open(filename, O_RDONLY);
-    while (1) {
-        ssize_t nread = read(fd, body, sizeof(body));
-        if (nread == -1) {
-            /* server error */
-            write_error(clientsock, 500, "Internal Server Error", "");
-            break;
-        } else if (nread == 0) {
-            break;
-        }
+    /* send body */
+    while ((nread = read(fd, body, sizeof(body))) > 0) {
         if (write_all(clientsock, body, nread) == -1) {
-            /* server error */
-            write_error(clientsock, 500, "Internal Server Error", "");
             break;
         }
     }
+
+out:
+    close(fd);
 }
 
 int write_error(int clientsock, unsigned int status_code, const char *reason, const char *msg) {
